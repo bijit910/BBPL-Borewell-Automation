@@ -9,9 +9,10 @@
   Dashboard (visual style taken from Unit_1_UI.ino, touch + Modbus removed):
     - 5 flowmeter cards on ONE screen (no paging, because there is no touch):
         FLOW RATE / TOTAL FLOW / RUN TIME + ONLINE / OFFLINE badge
-    - 6th panel "SYSTEM": WT32 link state, internet state, age of last packet
+    - 6th panel "SYSTEM": WT32 link state, internet state, age of last packet,
+      plus the EMC website QR code (https://www.labemc.org/)
     - Header heartbeat dot blinks once per second (shows the UI loop is alive)
-    - Footer: UART settings, SD state, uptime, packet counter
+    - Footer: "EMC@IOT", SD state, uptime, packet counter
 
   Why it keeps updating:
     - Display runs in its own FreeRTOS task (core 0). The UART parser (loop,
@@ -73,8 +74,8 @@
 // The WT32 link uses the Waveshare I2C connector pins. The WT32 firmware
 // delays its UART start (WAVESHARE_UART_START_DELAY_MS) so this does not
 // disturb the CH422G I2C setup. Keep these equal to YOUR working wiring.
-#define WT32_HARDWARE_RX 8    // Waveshare RX (I2C SDA pin) <- WT32 GPIO17 TX
-#define WT32_HARDWARE_TX 9    // Waveshare TX (I2C SCL pin) -> WT32 GPIO5 RX
+#define WT32_HARDWARE_RX 44    // Waveshare RX (UART RX pin) <- WT32 GPIO17 TX
+#define WT32_HARDWARE_TX 43    // Waveshare TX (UART TX pin) -> WT32 GPIO5 RX
 #define WT32_BAUD 115200
 #define WT32_RX_BUFFER_BYTES 4096
 HardwareSerial WT32Serial(1);
@@ -984,6 +985,66 @@ static void format_number(char *out, size_t n, float v)
   if (strlen(out) > VALUE_CHARS) snprintf(out, n, "%.2e", v);
 }
 
+// ---- EMC website QR code (https://www.labemc.org/) ----
+// 25x25 modules, version 2. One row per entry, bit 24 = leftmost module,
+// 1 = dark. Drawn once as black modules on a white square (with quiet zone).
+#define QR_N          25
+#define QR_MODULE_PX  4
+#define QR_QUIET      3                                  // quiet zone, in modules
+#define QR_BOX        ((QR_N + 2 * QR_QUIET) * QR_MODULE_PX)   // 124 px square
+
+static const uint32_t QR_ROWS[QR_N] = {
+  0x1FD577F,
+  0x1057841,
+  0x174E25D,
+  0x175465D,
+  0x174325D,
+  0x1048541,
+  0x1FD557F,
+  0x001F700,
+  0x16E104B,
+  0x19976B1,
+  0x0B76C0F,
+  0x0B162ED,
+  0x0DD9EFB,
+  0x002F569,
+  0x09F27BA,
+  0x128A983,
+  0x07D89F2,
+  0x001CD1C,
+  0x1FD9D57,
+  0x1052313,
+  0x17493F5,
+  0x175A3D3,
+  0x175C84E,
+  0x104EA97,
+  0x1FD4C87
+};
+
+static inline bool qr_module(int r, int c)
+{
+  return (QR_ROWS[r] >> (QR_N - 1 - c)) & 1U;
+}
+
+static void ui_draw_qr(int16_t bx, int16_t by)
+{
+  gfx->fillRect(bx, by, QR_BOX, QR_BOX, COL_WHITE);   // white base + quiet zone
+
+  for (int r = 0; r < QR_N; r++)
+  {
+    int c = 0;
+    while (c < QR_N)
+    {
+      if (!qr_module(r, c)) { c++; continue; }
+      int start = c;                                   // merge horizontal runs
+      while (c < QR_N && qr_module(r, c)) c++;
+      gfx->fillRect(bx + (QR_QUIET + start) * QR_MODULE_PX,
+                    by + (QR_QUIET + r) * QR_MODULE_PX,
+                    (c - start) * QR_MODULE_PX, QR_MODULE_PX, COL_BG);
+    }
+  }
+}
+
 // ---- static parts (drawn once) ----
 
 static void ui_draw_header_static()
@@ -994,10 +1055,8 @@ static void ui_draw_header_static()
 
 static void ui_draw_footer_static()
 {
-  char buf[40];
   gfx->fillRect(0, 430, LCD_WIDTH, 50, COL_DKBLUE);
-  snprintf(buf, sizeof(buf), "WT32 UART %d 8N1", WT32_BAUD);
-  draw_text(15, 445, 2, COL_GREY, COL_DKBLUE, buf);
+  draw_text(15, 445, 2, COL_WHITE, COL_DKBLUE, "EMC@IOT");
 }
 
 static void ui_draw_cards_static()
@@ -1021,10 +1080,21 @@ static void ui_draw_cards_static()
   int x, y;
   get_slot_pos(SLOT_SYSTEM, x, y);
   draw_rounded_panel(x, y, CARD_W, CARD_H, COL_PANEL, COL_PANEL_LT);
-  draw_text(x + 15, y + 12, 2, COL_WHITE, COL_PANEL, "System");
-  draw_text(x + 15, y + 42,  1, COL_GREY, COL_PANEL, "WT32 LINK");
-  draw_text(x + 15, y + 82,  1, COL_GREY, COL_PANEL, "INTERNET");
-  draw_text(x + 15, y + 122, 1, COL_GREY, COL_PANEL, "LAST PACKET");
+  draw_text(x + 10, y + 10, 2, COL_WHITE, COL_PANEL, "System");
+  draw_text(x + 10, y + 34,  1, COL_GREY, COL_PANEL, "WT32 LINK");
+  draw_text(x + 10, y + 74,  1, COL_GREY, COL_PANEL, "INTERNET");
+  draw_text(x + 10, y + 114, 1, COL_GREY, COL_PANEL, "LAST PACKET");
+
+  // QR code on the right, company name (size 1 = 6 px/char, 25 chars = 150 px)
+  // centred underneath it.
+  const int16_t qx = x + 110;
+  const int16_t qy = y + 16;
+  ui_draw_qr(qx, qy);
+  int16_t tx = qx + QR_BOX / 2 - 75;
+  if (tx + 150 > x + CARD_W - 10)          // keep a 10 px margin to the panel edge
+    tx = x + CARD_W - 10 - 150;
+  draw_text(tx, qy + QR_BOX + 8, 1, COL_WHITE, COL_PANEL,
+            "Electro Meter Corporation");
 }
 
 static void ui_draw_static()
@@ -1106,28 +1176,29 @@ static void ui_draw_system_values(bool link_ok, bool any_packet,
   FieldCache *fc = g_cache[SLOT_SYSTEM];
   char tmp[24];
 
+  // Left column: size 2, 8 characters = 96 px (x+10 .. x+106), clear of the QR.
   // WT32 link
-  draw_field(fc[0], x + 15, y + 58, 3, VALUE_CHARS,
+  draw_field(fc[0], x + 10, y + 44, 2, 8,
              link_ok ? COL_GREEN : COL_RED, COL_PANEL,
              link_ok ? "OK" : "NO DATA");
 
   // Internet (status field of the last packet)
   if (internet == 1)
-    draw_field(fc[1], x + 15, y + 98, 3, VALUE_CHARS, COL_GREEN,  COL_PANEL, "ONLINE");
+    draw_field(fc[1], x + 10, y + 84, 2, 8, COL_GREEN,  COL_PANEL, "ONLINE");
   else if (internet == 0)
-    draw_field(fc[1], x + 15, y + 98, 3, VALUE_CHARS, COL_YELLOW, COL_PANEL, "OFFLINE");
+    draw_field(fc[1], x + 10, y + 84, 2, 8, COL_YELLOW, COL_PANEL, "OFFLINE");
   else
-    draw_field(fc[1], x + 15, y + 98, 3, VALUE_CHARS, COL_GREY,   COL_PANEL, "---");
+    draw_field(fc[1], x + 10, y + 84, 2, 8, COL_GREY,   COL_PANEL, "---");
 
   // Age of the last packet
   if (!any_packet) {
     snprintf(tmp, sizeof(tmp), "---");
-  } else if (age_sec > 9999UL) {
-    snprintf(tmp, sizeof(tmp), ">9999s");
+  } else if (age_sec > 999UL) {
+    snprintf(tmp, sizeof(tmp), ">999s");
   } else {
     snprintf(tmp, sizeof(tmp), "%lus ago", (unsigned long)age_sec);
   }
-  draw_field(fc[2], x + 15, y + 138, 3, VALUE_CHARS, COL_WHITE, COL_PANEL, tmp);
+  draw_field(fc[2], x + 10, y + 124, 2, 8, COL_WHITE, COL_PANEL, tmp);
 }
 
 static void ui_draw_footer_dynamic(bool sd_ok, uint32_t packets)

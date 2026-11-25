@@ -1,5 +1,5 @@
 /*
-  WAVESHARE ESP32-S3-Touch-LCD-7 / ESP32-S3-LCD-7 - VERSION 2
+  WAVESHARE ESP32-S3-Touch-LCD-7 / ESP32-S3-LCD-7
   WITHOUT TOUCH - FLOW DATA LOGGER
 
   Hardware:
@@ -7,9 +7,9 @@
     WT32-ETH01
     Micro-SD / TF card
 
-  WT32 <-> Waveshare software UART:
-    WT32 GPIO17 TXD2  -> Waveshare GPIO8 (software RX)
-    WT32 GPIO5  RXD2  <- Waveshare GPIO9 (software TX)
+  WT32 <-> Waveshare UART header:
+    WT32 GPIO17 TXD2  -> Waveshare RXD / GPIO44
+    WT32 GPIO5  RXD2  <- Waveshare TXD / GPIO43
     GND                -> GND
 
   ESP8266 threshold output:
@@ -17,12 +17,12 @@
     Common GND                           -> ESP8266 GND
 
   UART:
-    WT32 software UART: 115200 8N1
-      GPIO8 = RX from WT32
-      GPIO9 = TX to WT32
+    Waveshare UART header:
+      GPIO43 = TX
+      GPIO44 = RX
 
-    GPIO8/GPIO9 are initialized for CH422G I2C first. After SD setup,
-    I2C is released and those pins are reused for the WT32 software UART.
+    The code uses UART1 routed to GPIO43/GPIO44 so Serial can
+    remain available for USB CDC debugging.
 
   SD:
     MOSI = GPIO11
@@ -59,10 +59,10 @@
 
 // ---------------- UART ----------------
 
-#define WT32_SOFTSERIAL_RX 8   // Waveshare RX from WT32 GPIO17 TX
-#define WT32_SOFTSERIAL_TX 9   // Waveshare TX to WT32 GPIO5 RX
-#define WT32_BAUD 115200
-SoftwareSerial WT32Serial;
+#define WT32_UART_RX 44   // Waveshare RXD
+#define WT32_UART_TX 43   // Waveshare TXD
+
+HardwareSerial WT32Serial(1);
 
 // One-way software UART to ESP8266. The ESP32-S3 only transmits threshold
 // codes, so no Waveshare RX pin is used for this link.
@@ -196,7 +196,7 @@ uint8_t thresholdBitForFlowmeter(uint8_t id)
   return (uint8_t)(1U << (5 - id));
 }
 
-void updateThresholdOutput(uint8_t flowmeterId, float flow)
+void updateESP8266Threshold(uint8_t flowmeterId, float flow)
 {
   uint8_t bit = thresholdBitForFlowmeter(flowmeterId);
   if (bit == 0)
@@ -595,7 +595,7 @@ void handleFlowPacket(const String &line)
   // F1 is the flow value and F5 is the flowmeter ID in the WT32 mapping.
   // The status-1 control packet uses id 0 and is ignored by this calculation.
   uint8_t flowmeterId = (uint8_t)f5.toInt();
-  updateThresholdOutput(flowmeterId, f1.toFloat());
+  updateESP8266Threshold(flowmeterId, f1.toFloat());
 
   if (status == "0")
   {
@@ -688,9 +688,30 @@ void setup()
   Serial.println(" WITHOUT TOUCH");
   Serial.println("================================================");
 
-  Serial.println("[UART] WT32 software-UART connection:");
-  Serial.println("  Waveshare GPIO9 TX -> WT32 GPIO5 RX");
-  Serial.println("  Waveshare GPIO8 RX <- WT32 GPIO17 TX");
+  Serial.println("[UART] WT32 connection:");
+  Serial.println("  Waveshare GPIO43 TX -> WT32 GPIO5 RX");
+  Serial.println("  Waveshare GPIO44 RX <- WT32 GPIO17 TX");
+
+  // UART1 routed to the Waveshare UART header.
+  WT32Serial.begin(
+    115200,
+    SERIAL_8N1,
+    WT32_UART_RX,
+    WT32_UART_TX
+  );
+
+  Serial.println("[UART] 115200 8N1");
+
+  // One-way software serial: GPIO6 is TX only. The ESP8266 receives on
+  // GPIO14/D5, while its hardware Serial remains available for monitoring.
+  ThresholdSerial.begin(
+    THRESHOLD_SOFTSERIAL_BAUD,
+    SWSERIAL_8N1,
+    -1,
+    THRESHOLD_SOFTSERIAL_TX,
+    false
+  );
+  Serial.println("[ESP8266] GPIO6 TX -> GPIO14/D5 software RX @ 9600 baud");
 
   sdReady = initializeSD();
 
@@ -705,31 +726,6 @@ void setup()
   }
 
   createLogFileIfNeeded();
-
-  // GPIO8/GPIO9 were used by Wire for CH422G/SD initialization. No further
-  // I2C transactions are needed after setup, so release the bus before
-  // reusing the same pins for the WT32 software UART.
-  Wire.end();
-
-  WT32Serial.begin(
-    WT32_BAUD,
-    SWSERIAL_8N1,
-    WT32_SOFTSERIAL_RX,
-    WT32_SOFTSERIAL_TX,
-    false
-  );
-  Serial.printf("[UART] WT32 software UART @ %d baud, GPIO8 RX/GPIO9 TX\n",
-                WT32_BAUD);
-
-  // Preserve the existing one-way ESP8266 connection.
-  ThresholdSerial.begin(
-    THRESHOLD_SOFTSERIAL_BAUD,
-    SWSERIAL_8N1,
-    -1,
-    THRESHOLD_SOFTSERIAL_TX,
-    false
-  );
-  Serial.println("[ESP8266] GPIO6 TX -> GPIO14/D5 software RX @ 9600 baud");
 
   // Send startup synchronization after initialization. Keep the live state
   // unsynchronized so the first FLOW packet sends its current code once,
@@ -751,4 +747,3 @@ void loop()
 {
   processWT32UART();
 }
-
