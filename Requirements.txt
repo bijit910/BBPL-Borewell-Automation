@@ -1,0 +1,29 @@
+Following changes need to be implemented in the codes preserving rest of the functions:
+
+#abcd.ino (code of esp8266 connected to flowmeter using max485)
+##Acquire both flow and volume
+##Refer to codes efgh.ino and yuiop.ino to understand which registers to capture from.
+##Create a simulator so that as long as I don't have flowmeters I can run simulator on esp8266 that creates flow and volume values instead of modbus acquisition. Use a define 1 or 0 in the code so that as I make it 0 it starts simulation and on making it 1 it works with MAX485.
+
+#mnop.ino (code of WT32-ETH01)
+##Receives both flow and volume instead of flow alone
+##Sends to HMI flow and volume
+##When internet resumes after temporary disconnection, receives flow and volume data from Waveshare display & sends them to server. Earlier this was happening only for flow.
+##Host a light webpage that acts as an API. User can connect to it and mention interlock conditions for each flowmeter based on peak flow and max volume. When this is defined, WT32 sends the limits to Waveshare HMI and HMI saves it in SD card as a config file. This change in limit should also be logged in the http server to ensure transparent audit.
+##In the code for panel 1, there is a 20s delay while panel 2 does not have it. This is because in panel 1, WT32-ETH01 is connected to pins 8,9 of waveshare HMI for UART which also serves as I2C during HMI initialization. These are to be preserved in individual codes.
+
+#uiop.ino (code of Waveshare HMI built on ESP32S3)
+##Receives both flow and volume from for each flowmeter from WT32-ETH01. It does not calculate volume anymore by multiplying flow x time.
+##When signalled by WT32-ETH01 about internet suspension, stores both flow & volume data for each flowmeter in SD card instead of just flow value earlier.
+##When signalled by WT32-ETH01 about internet resumption, sends both flow & volume data for each flowmeter stored in SD card to WT32-ETH01 in the same manner as it was earlier doing for flow.
+##Reads conditions for each flowmeter about interlock based on flow & volume from SD card. 
+##In case the limits in web page of WT32-ETH01 is changed, then that change should immediately be in effect in the interlock decisions of uiop.ino.
+##In the code for panel 1, there is a 20s delay while panel 2 does not have it. This is because in panel 1, WT32-ETH01 is connected to pins 8,9 of waveshare HMI for UART which also serves as I2C during HMI initialization. These are to be preserved in individual codes.
+
+#hello.ino (code of esp8266 receiving relay interlock data from HMI)
+##Remains as it is.
+
+#server.py (flask code that runs the server)
+##Should be changed to accommodate the above changes
+##Should be able to receive interlock limits from WT32-ETH01
+##A new data table in database to store interlock limits along with received timestamp
